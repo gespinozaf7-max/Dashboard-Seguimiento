@@ -10,11 +10,17 @@
 // PUT    /api/rd?snap=2026-12-06 → guarda un corte  (body: {snap, sum})
 // DELETE /api/rd?snap=2026-12-06 → elimina un corte
 
+import { getStore } from '@netlify/blobs';
+
 const ID = /^\d{4}-\d{2}-\d{2}$/;
-const json = (o, s = 200, h = {}) => new Response(JSON.stringify(o), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...h } });
+const json = (o, s = 200, h = {}) => new Response(JSON.stringify(o), { status: s, headers: { 'x-rd': '1', 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...h } });
 
 export async function handle(req, store, env) {
   const url = new URL(req.url), key = req.headers.get('x-key') || '';
+  if (req.method === 'GET' && url.searchParams.get('ping')) {
+    let blobs = 'ok'; try { await store.get('index'); } catch (e) { blobs = 'error: ' + (e && e.message || e); }
+    return json({ ok: true, writeKey: !!env.RD_KEY, viewKey: !!env.RD_VIEW_KEY, blobs });
+  }
   const write = req.method === 'PUT' || req.method === 'DELETE';
   if (write) {
     if (!env.RD_KEY) return json({ error: 'RD_KEY no está configurada en Netlify' }, 500);
@@ -51,8 +57,11 @@ export async function handle(req, store, env) {
 }
 
 export default async (req) => {
-  const { getStore } = await import('@netlify/blobs');
-  return handle(req, getStore({ name: 'radiografia', consistency: 'strong' }), process.env);
+  try {
+    return await handle(req, getStore({ name: 'radiografia', consistency: 'strong' }), process.env);
+  } catch (e) {
+    return json({ error: 'fallo interno', detail: String((e && e.message) || e) }, 500);
+  }
 };
 
 export const config = { path: '/api/rd' };

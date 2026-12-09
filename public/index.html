@@ -870,7 +870,7 @@ function vDat() {
   const rep = LAST_REPORT, cols = (SN && SN.cols) || (rep && rep.cols) || [];
   const sn = IDX.snaps.slice().sort((a, b) => a.corte < b.corte ? 1 : -1);
   const st = CLOUD.on ? `<span class="chip ok">Nube conectada</span>` : `<span class="chip wa w">Solo este equipo</span>`;
-  let h = panel('Guardado de datos', 'Cada Excel que cargas se guarda como un “corte” para ver datos pasados y comparar.', st, `<dl class="kv"><dt>Dónde se guardan</dt><dd>${CLOUD.on ? 'En la nube (Netlify) y en una copia local para abrir rápido.' : 'Solo en este navegador. ' + esc(CLOUD.msg || '')}</dd><dt>Cortes guardados</dt><dd>${sn.length}</dd><dt>Respaldo</dt><dd><button class="btn sm" data-act="bk-export">Descargar respaldo (.json)</button> <button class="btn sm" data-act="bk-import">Importar respaldo</button></dd></dl>`);
+  let h = panel('Guardado de datos', 'Cada Excel que cargas se guarda como un “corte” para ver datos pasados y comparar.', st, `<dl class="kv"><dt>Dónde se guardan</dt><dd>${CLOUD.on ? 'En la nube (Netlify) y en una copia local para abrir rápido.' : 'Solo en este navegador. ' + esc(CLOUD.msg || '')}</dd><dt>Cortes guardados</dt><dd>${sn.length}</dd><dt>Diagnóstico</dt><dd><button class="btn sm" data-act="ping">Probar conexión</button>${CLOUD.diag ? `<div class="note" style="line-height:1.7">${CLOUD.diag}</div>` : ''}</dd><dt>Respaldo</dt><dd><button class="btn sm" data-act="bk-export">Descargar respaldo (.json)</button> <button class="btn sm" data-act="bk-import">Importar respaldo</button></dd></dl>`);
   h += panel('Cortes guardados', 'Abre uno para verlo en todo el tablero.', '', sn.length ? table('snaps', [
     { k: 'c', h: 'Corte', a: 'l', f: s => `<b>${fD(s.corte)}</b>${s.id === (SN && SN.id) ? ' <span class="chip nu">en pantalla</span>' : ''}`, v: s => s.corte },
     { k: 'f', h: 'Archivo', a: 'l', f: s => esc(s.archivo || '—'), v: s => s.archivo || '' },
@@ -902,15 +902,37 @@ function pdvDrawer(id) {
 
 /* ===== Almacenamiento: nube (Netlify) + copia local ===== */
 const canCloud = () => /^https?:$/.test(location.protocol);
+let API_BASE = API;
+const FN_API = '/.netlify/functions/rd';
 async function api(path, opt) {
   opt = opt || {}; const h = Object.assign({}, opt.headers || {}); const k = LS.get('rd2:key'); if (k) h['x-key'] = k;
-  let r = await fetch(API + path, Object.assign({}, opt, { headers: h, cache: 'no-store' }));
+  const go = base => fetch(base + path, Object.assign({}, opt, { headers: h, cache: 'no-store' }));
+  let r = await go(API_BASE);
+  if (r.status === 404 && !r.headers.get('x-rd') && API_BASE === API) {      // /api/rd no existe: prueba la ruta directa de la función
+    const r2 = await go(FN_API); if (r2.headers.get('x-rd')) { API_BASE = FN_API; r = r2; }
+  }
   if (r.status === 401) {
     const w = opt.method && opt.method !== 'GET';
-    const kk = prompt(w ? 'Clave para guardar datos en la nube:' : 'Clave de acceso al tablero:');
-    if (kk) { LS.set('rd2:key', kk); h['x-key'] = kk; r = await fetch(API + path, Object.assign({}, opt, { headers: h, cache: 'no-store' })); }
+    const kk = prompt(w ? 'Clave para guardar datos en la nube (la variable RD_KEY de Netlify):' : 'Clave de acceso al tablero (la variable RD_VIEW_KEY de Netlify):');
+    if (kk) { LS.set('rd2:key', kk); h['x-key'] = kk; r = await go(API_BASE); }
   }
   return r;
+}
+async function errOf(r) { try { const j = await r.json(); return j.detail ? j.error + ': ' + j.detail : (j.error || ''); } catch (e) { return ''; } }
+async function pingCloud() {
+  let d;
+  if (!canCloud()) d = 'Estás abriendo el archivo desde tu computadora. La nube solo funciona desde la dirección publicada en Netlify (https://…netlify.app).';
+  else {
+    try {
+      let r = await fetch(API_BASE + '?ping=1', { cache: 'no-store' });
+      if (r.status === 404 && !r.headers.get('x-rd') && API_BASE === API) { const r2 = await fetch(FN_API + '?ping=1', { cache: 'no-store' }); if (r2.headers.get('x-rd')) { API_BASE = FN_API; r = r2; } }
+      let j = null; try { j = await r.json(); } catch (e) { }
+      if (!r.headers.get('x-rd')) d = '❌ La función no está publicada en este sitio (código ' + r.status + '). En GitHub, <b>netlify.toml</b>, <b>package.json</b> y las carpetas <b>public</b> y <b>netlify</b> deben estar en la <b>raíz</b> del repositorio (no dentro de otra carpeta). Luego, en Netlify: Deploys → Trigger deploy → Clear cache and deploy site, y revisa que en la pestaña Functions aparezca <b>rd</b>.';
+      else if (!r.ok) d = '❌ La función existe pero falló (' + r.status + '): ' + esc((j && (j.detail || j.error)) || '') + '. Revisa Netlify → Logs → Functions.';
+      else d = '✅ La función responde.<br>' + (j.writeKey ? '✅' : '❌ Falta') + ' variable <b>RD_KEY</b> (clave para guardar)' + (j.writeKey ? '' : ': créala en Site configuration → Environment variables y vuelve a publicar') + '.<br>' + (j.viewKey ? '🔒 RD_VIEW_KEY activa: para ver los datos se pide clave.' : '⚠️ RD_VIEW_KEY no está definida: cualquiera con la dirección puede ver los datos.') + '<br>' + (String(j.blobs).startsWith('ok') ? '✅ Almacén de datos (Netlify Blobs) disponible.' : '❌ Almacén de datos con error: ' + esc(j.blobs));
+    } catch (e) { d = '❌ No hay conexión con el sitio: ' + esc(e.message); }
+  }
+  CLOUD.diag = d; render();
 }
 function localIndex() { try { return JSON.parse(LS.get('rd2:index') || '[]'); } catch (e) { return []; } }
 function saveLocalIndex() { LS.set('rd2:index', JSON.stringify(IDX.snaps)); }
@@ -953,10 +975,10 @@ async function saveSnap(snap) {
   if (i >= 0) IDX.snaps[i] = sum; else IDX.snaps.push(sum);
   const okLocal = storeLocal(snap); saveLocalIndex();
   let cloud = 'skip';
-  if (canCloud() && CLOUD.on !== false) {
+  if (canCloud()) {
     try {
       const r = await api('?snap=' + encodeURIComponent(snap.id), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ snap, sum }) });
-      if (r.ok) { cloud = 'ok'; CLOUD.on = true; } else { cloud = r.status === 401 ? 'clave' : 'error ' + r.status; if (r.status === 404) CLOUD.on = false; }
+      if (r.ok) { cloud = 'ok'; CLOUD.on = true; } else { cloud = r.status === 401 ? 'clave' : (r.status === 404 && !r.headers.get('x-rd') ? 'sin función' : 'error ' + r.status + ' ' + await errOf(r)); }
     } catch (e) { cloud = 'offline'; }
   }
   return { okLocal, cloud };
@@ -983,7 +1005,7 @@ async function onFile(f) {
     LAST_REPORT = report;
     const res = await saveSnap(snap);
     await selectSnap(snap.id);
-    const where = res.cloud === 'ok' ? 'Guardado en la nube.' : res.cloud === 'skip' ? 'Guardado en este equipo.' : res.cloud === 'clave' ? 'Guardado solo en este equipo: clave incorrecta para la nube.' : 'Guardado solo en este equipo: no se pudo llegar a la nube (' + res.cloud + ').';
+    const where = res.cloud === 'ok' ? 'Guardado en la nube.' : res.cloud === 'skip' ? 'Guardado en este equipo.' : res.cloud === 'clave' ? 'Guardado solo en este equipo: clave incorrecta para la nube.' : 'Guardado solo en este equipo; la nube respondió: ' + res.cloud + '. Abre la pestaña Datos y pulsa “Probar conexión”.';
     toast('Corte del ' + fD(snap.meta.corte) + ' cargado (' + report.pdvs + ' PDVs). ' + where + (report.warn.length ? ' Avisos: ' + report.warn.length + ' (ver pestaña Datos).' : ''), res.okLocal || res.cloud === 'ok' ? 'ok' : 'err');
   } catch (e) { console.error(e); toast(e.message || String(e), 'err'); }
 }
@@ -1082,6 +1104,7 @@ document.addEventListener('click', e => {
     else if (a === 'csv-low') csvPdvs('low'); else if (a === 'csv-det') csvPdvs('det');
     else if (a === 'open') { S.tab = 'res'; selectSnap(d.id); window.scrollTo(0, 0); }
     else if (a === 'del') deleteSnap(d.id);
+    else if (a === 'ping') pingCloud();
     else if (a === 'bk-export') exportBackup(); else if (a === 'bk-import') $('#fb').click();
     return;
   }
@@ -1138,7 +1161,7 @@ document.addEventListener('drop', e => { const f = e.dataTransfer && e.dataTrans
       IDX.snaps = (j.snaps || []).concat(IDX.snaps.filter(s => !cloudIds.has(s.id) && window.PRE_SNAPS && window.PRE_SNAPS.some(p => p.id === s.id)));
       saveLocalIndex();
       const id = latestId(); if (id && (!SN || id !== SN.id || !CACHE[id])) await selectSnap(SN && IDX.snaps.find(s => s.id === SN.id) ? SN.id : id); else render();
-    } else { CLOUD.on = false; CLOUD.msg = r.status === 404 ? 'La nube aún no está configurada en este sitio.' : 'La nube respondió con un error (' + r.status + ').'; render(); }
+    } else { CLOUD.on = false; CLOUD.msg = (r.status === 404 && !r.headers.get('x-rd')) ? 'La función de Netlify no está publicada (pulsa “Probar conexión”).' : r.status === 401 ? 'Clave incorrecta o no capturada (pulsa “Probar conexión”).' : 'La nube respondió con un error (' + r.status + ' ' + await errOf(r) + ').'; render(); }
   } catch (e) { CLOUD.tried = true; CLOUD.on = false; CLOUD.msg = 'Sin conexión a la nube.'; render(); }
 })();
 

@@ -4,6 +4,12 @@
 [functions]
   directory = "netlify/functions"
 
+# Respaldo: si la ruta corta /api/rd no se activara, apunta directo a la función
+[[redirects]]
+  from = "/api/rd"
+  to = "/.netlify/functions/rd"
+  status = 200
+
 [[headers]]
   for = "/assets/*"
   [headers.values]
