@@ -2,7 +2,7 @@
 // Ruta: /api/rd   ·   Almacenamiento: Netlify Blobs (incluido en todos los planes)
 //
 // Variables de entorno (Site configuration → Environment variables):
-//   RD_KEY       clave para GUARDAR y ELIMINAR cortes (obligatoria; sin ella nadie puede escribir)
+//   RD_KEY       (opcional) clave para GUARDAR y ELIMINAR; si NO existe, guarda automáticamente sin pedir clave
 //   RD_VIEW_KEY  (opcional) clave para VER los datos; si no existe, cualquiera con la URL puede leerlos
 //
 // GET    /api/rd?index=1        → índice liviano de cortes (para el selector y la tendencia)
@@ -23,8 +23,7 @@ export async function handle(req, store, env) {
   }
   const write = req.method === 'PUT' || req.method === 'DELETE';
   if (write) {
-    if (!env.RD_KEY) return json({ error: 'RD_KEY no está configurada en Netlify' }, 500);
-    if (key !== env.RD_KEY) return json({ error: 'clave incorrecta' }, 401);
+    if (env.RD_KEY && key !== env.RD_KEY) return json({ error: 'clave incorrecta' }, 401);   // sin RD_KEY: guarda sin pedir clave
   } else if (env.RD_VIEW_KEY && key !== env.RD_VIEW_KEY && key !== env.RD_KEY) {
     return json({ error: 'clave requerida' }, 401);
   }
